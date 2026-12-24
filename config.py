@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+import yaml
+
+from .models import Source
+
+DEFAULT_CONFIG_PATH = "config/config.yaml"
+DEFAULT_STATE_PATH = "data/state.db"
+
+
+_VALID_SECURITY = ("starttls", "ssl", "none")
+
+
+@dataclass(frozen=True)
+class SmtpSettings:
+    """テスト配信用のSMTP設定。"""
+
+    host: str
+    port: int
+    sender: str
+    username: str | None = None
+    password: str | None = None
+    security: str = "starttls"  # starttls / ssl / none
+
+
+@dataclass(frozen=True)
+class Settings:
+    sources: list[Source]
+    keywords: list[str]
+    max_items: int
+    lookback_hours: int
+    max_candidates: int
+    summary_max_chars: int
+    state_retention_days: int
+    timezone: str
+    model: str
+    state_path: Path
+    slack_webhook_url: str | None
+    smtp: SmtpSettings | None = None
+    llm_provider: str = "anthropic"  # anthropic / gemini（load_settings で auto を解決済み）
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_api_key: str | None = None
+
+
+_VALID_PROVIDERS = ("auto", "anthropic", "gemini")
+
+
+def _resolve_provider(data: dict, env: Mapping[str, str]) -> str:
+    """LLM_PROVIDER（環境変数）> config.yaml の llm_provider。auto は設定済みのAPIキーで判定する。"""
+    provider = (env.get("LLM_PROVIDER") or str(data.get("llm_provider") or "auto")).strip().lower()
+    if provider not in _VALID_PROVIDERS:
+        raise ValueError(f"llm_provider は {'/'.join(_VALID_PROVIDERS)} のいずれかで指定してください")
+    if provider == "auto":
+        if env.get("ANTHROPIC_API_KEY"):
+            return "anthropic"
+        return "gemini" if env.get("GEMINI_API_KEY") else "anthropic"
+    return provider
+
+
+def _load_smtp(env: Mapping[str, str]) -> SmtpSettings | None:
+    """SMTP_HOST が未設定ならメール送信は無効（None）。"""
+    host = (env.get("SMTP_HOST") or "").strip()
+    if not host:
+        return None
+
+    security = (env.get("SMTP_SECURITY") or "").strip().lower()
+    port_raw = (env.get("SMTP_PORT") or "").strip()
+    if port_raw:
+        port = int(port_raw)
+        security = security or ("ssl" if port == 465 else "starttls")
+    else:
+        security = security or "starttls"
+        port = {"ssl": 465, "none": 25}.get(security, 587)
+    if security not in _VALID_SECURITY:
+        raise ValueError(f"SMTP_SECURITY は {'/'.join(_VALID_SECURITY)} のいずれかで指定してください")
+
+    username = (env.get("SMTP_USER") or "").strip() or None
+    sender = (env.get("MAIL_FROM") or "").strip() or username
+    if not sender:
+        raise ValueError("SMTP_HOST を使う場合は MAIL_FROM（または SMTP_USER）が必要です")
+    return SmtpSettings(
+        host=host,
+        port=port,
+        sender=sender,
+        username=username,
+        password=env.get("SMTP_PASSWORD") or None,
+        security=security,
+    )
+
+
+def load_settings(
+    path: str | Path = DEFAULT_CONFIG_PATH,
+    env: Mapping[str, str] | None = None,
+) -> Settings:
+    """config.yaml と環境変数から設定を読み込む。
+
+    環境変数:
+      SLACK_WEBHOOK_URL  Slack Incoming Webhook URL（秘密情報）
+      ANTHROPIC_MODEL    config.yaml の model を上書き
+      GEMINI_API_KEY     Gemini（Google）のAPIキー。ANTHROPIC_API_KEY の代わりに使える
+      GEMINI_MODEL       config.yaml の gemini_model を上書き
+      LLM_PROVIDER       anthropic / gemini / auto（既定: 設定されているAPIキーで自動判定）
+      STATE_PATH         配信済みURLを記録するSQLiteファイルのパス
+      SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / MAIL_FROM / SMTP_SECURITY
+                         テスト配信（--to）のメール送信設定。SMTP_HOST 未設定ならメール無効
+    ANTHROPIC_API_KEY は anthropic SDK が直接参照する。
+    """
+    env = os.environ if env is None else env
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+
+    raw_sources = data.get("sources") or []
+    if not raw_sources:
+        raise ValueError("config: sources が空です")
+    sources = [
+        Source(
+            name=str(s["name"]),
+            url=str(s["url"]),
+            keyword_filter=bool(s.get("keyword_filter", True)),
+        )
+        for s in raw_sources
+    ]
+
+    max_items = int(data.get("max_items", 10))
+    if not 1 <= max_items <= 30:
+        raise ValueError("config: max_items は 1〜30 で指定してください")
+
+    return Settings(
+        sources=sources,
+        keywords=[str(k) for k in data.get("keywords") or []],
+        max_items=max_items,
+        lookback_hours=int(data.get("lookback_hours", 30)),
+        max_candidates=int(data.get("max_candidates", 30)),
+        summary_max_chars=int(data.get("summary_max_chars", 400)),
+        state_retention_days=int(data.get("state_retention_days", 30)),
+        timezone=str(data.get("timezone", "Asia/Tokyo")),
+        model=env.get("ANTHROPIC_MODEL") or str(data.get("model", "claude-haiku-5-5")),
+        state_path=Path(env.get("STATE_PATH") or DEFAULT_STATE_PATH),
+        slack_webhook_url=env.get("SLACK_WEBHOOK_URL") or None,
+        smtp=_load_smtp(env),
+        llm_provider=_resolve_provider(data, env),
+        gemini_model=env.get("GEMINI_MODEL") or str(data.get("gemini_model", "gemini-3.5-flash-lite")),
+        gemini_api_key=env.get("GEMINI_API_KEY") or None,
+    )

@@ -4,7 +4,7 @@ AI・LLM・AIエージェント関連のニュースを毎朝自動で収集し�
 
 - 収集: RSS/Atom（`config/config.yaml` で追加・変更）
 - 絞り込み: キーワード判定 → 配信済み除外 → 重複排除 → 新しい順に最大30件
-- 要約: Claude API を **1回** 呼び出し、重要な最大10件を選定して日本語要約
+- 要約: Claude API または Gemini API を **1回** 呼び出し、重要な最大10件を選定して日本語要約（設定済みのAPIキーで自動切替。`config.yaml` の `llm_provider` や環境変数 `LLM_PROVIDER` で固定も可）
 - 配信: Slack Incoming Webhook（Block Kit）
 - 実行: GitHub Actions（毎日 08:30 JST 起動 → 09:00 ごろ到着を想定）
 
@@ -36,6 +36,7 @@ ai-news-digest/
 │   ├── filtering.py       # キーワード判定・重複排除・候補選定
 │   ├── storage.py         # 配信済みURLの記録(SQLite)
 │   ├── summarizer.py      # Claudeによる選定・要約
+│   ├── gemini_summarizer.py # Geminiによる選定・要約（REST）
 │   ├── slack_notifier.py  # Slackメッセージ生成・投稿
 │   └── email_notifier.py  # テスト配信用のメール生成・SMTP送信・宛先検証
 ├── tests/                 # pytest（ネットワーク不要）
@@ -59,7 +60,7 @@ Webhook URL は作成時に選んだチャンネルに紐づきます（チャ�
 
 | Secret 名 | 内容 |
 |---|---|
-| `ANTHROPIC_API_KEY` | Anthropic API キー |
+| `ANTHROPIC_API_KEY` または `GEMINI_API_KEY` | 要約用AIのAPIキー。**どちらか一方でよい**（Gemini のキーは `GEMINI_API_KEY` という名前で登録する。両方あれば Claude を優先） |
 | `SLACK_WEBHOOK_URL` | 手順1で取得した Webhook URL |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `MAIL_FROM` | **テスト配信（メール）を使う場合のみ**。下の「テスト配信」参照 |
 
@@ -73,6 +74,7 @@ Actions タブ → **Daily AI News Digest** → **Run workflow** から、好き
 | `dry_run` | 送信せず、内容をログに出力する |
 | `ignore_seen` | 配信済みの記事も対象にする（同じ内容で繰り返しテストしたいとき） |
 | `lookback_hours` | 直近何時間の記事を対象にするか（空欄なら設定ファイルの値） |
+| `no_llm` | AI要約を使わず、原題のまま並べる（APIキーなしで動作確認したいとき） |
 
 おすすめの確認手順: ① `dry_run` ON で内容をログ確認 → ② `to` に自分のアドレスを入れてメールで確認 → ③ 全項目を空欄にして実行し、Slackへの本番配信を確認。
 
