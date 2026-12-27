@@ -5,7 +5,7 @@ AI・LLM・AIエージェント関連のニュースを毎朝自動で収集し�
 - 収集: RSS/Atom（`config/config.yaml` で追加・変更）
 - 絞り込み: キーワード判定 → 配信済み除外 → 重複排除 → 新しい順に最大30件
 - 要約: Claude API または Gemini API を **1回** 呼び出し、重要な最大10件を選定して日本語要約（設定済みのAPIキーで自動切替。`config.yaml` の `llm_provider` や環境変数 `LLM_PROVIDER` で固定も可）
-- 配信: Slack Incoming Webhook（Block Kit）
+- 配信: Slack Incoming Webhook（Block Kit）。Slack未設定のときは、`MAIL_TO` のアドレスにメール
 - 実行: GitHub Actions（毎日 08:30 JST 起動 → 09:00 ごろ到着を想定）
 
 ## 処理の流れ
@@ -38,7 +38,8 @@ ai-news-digest/
 │   ├── summarizer.py      # Claudeによる選定・要約
 │   ├── gemini_summarizer.py # Geminiによる選定・要約（REST）
 │   ├── slack_notifier.py  # Slackメッセージ生成・投稿
-│   └── email_notifier.py  # テスト配信用のメール生成・SMTP送信・宛先検証
+│   ├── email_notifier.py  # メール生成・SMTP送信（MAIL_TO への配信、--to のテスト配信）
+│   └── recipients.py      # メール宛先の検証・分割
 ├── tests/                 # pytest（ネットワーク不要）
 ├── .env.example
 └── pyproject.toml
@@ -62,7 +63,8 @@ Webhook URL は作成時に選んだチャンネルに紐づきます（チャ�
 |---|---|
 | `ANTHROPIC_API_KEY` または `GEMINI_API_KEY` | 要約用AIのAPIキー。**どちらか一方でよい**（Gemini のキーは `GEMINI_API_KEY` という名前で登録する。両方あれば Claude を優先） |
 | `SLACK_WEBHOOK_URL` | 手順1で取得した Webhook URL |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `MAIL_FROM` | **テスト配信（メール）を使う場合のみ**。下の「テスト配信」参照 |
+| `SLACK_WEBHOOK_URL` を使わない場合は `MAIL_TO` | **Slackの代わりにメールで配信する場合**の宛先（カンマ区切りで複数可）。下の「配信先の決まり方」参照 |
+| `SMTP_HOST` / `SMTP_USER` / `SMTP_PASSWORD`（任意で `SMTP_PORT` / `MAIL_FROM`） | **メールを送る場合のみ**（`MAIL_TO` への配信、`--to` のテスト配信） |
 
 ### 3. 動作確認（手動実行）
 
@@ -77,6 +79,23 @@ Actions タブ → **Daily AI News Digest** → **Run workflow** から、好き
 | `no_llm` | AI要約を使わず、原題のまま並べる（APIキーなしで動作確認したいとき） |
 
 おすすめの確認手順: ① `dry_run` ON で内容をログ確認 → ② `to` に自分のアドレスを入れてメールで確認 → ③ 全項目を空欄にして実行し、Slackへの本番配信を確認。
+
+## 配信先の決まり方
+
+実行のたびに、次の優先順位で配信先が決まります。
+
+| 優先 | 条件 | 配信先 | 配信済みの記録 |
+|---|---|---|---|
+| 1 | `--to`（手動実行の `to`）を指定 | 指定したアドレスにメール（件名に `[テスト配信]`） | しない |
+| 2 | `SLACK_WEBHOOK_URL` が設定されている | Slack | する |
+| 3 | Slack未設定で、`MAIL_TO` が設定されている | `MAIL_TO` のアドレス全員にメール | する |
+
+どれにも当てはまらないときは、エラーで止まります。
+
+`MAIL_TO` は、GitHub の Secrets に登録します（例: `a@example.com,b@example.com`）。
+アドレスをリポジトリに載せないよう、`config.yaml` ではなくSecretsで管理する作りです。
+メールの送信には、`SMTP_HOST` / `SMTP_USER` / `SMTP_PASSWORD` も必要です。
+Slackを設定した時点で、配信先は自動的にSlackに切り替わります（`MAIL_TO` は使われません）。
 
 ## テスト配信（メール宛先の指定）
 

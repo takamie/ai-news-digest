@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
 import yaml
 
 from .models import Source
+from .recipients import parse_recipients
 
 DEFAULT_CONFIG_PATH = "config/config.yaml"
 DEFAULT_STATE_PATH = "data/state.db"
@@ -45,6 +46,8 @@ class Settings:
     llm_provider: str = "anthropic"  # anthropic / gemini（load_settings で auto を解決済み）
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_api_key: str | None = None
+    # Slack未設定のときの本配信先（環境変数 MAIL_TO。カンマ区切りで複数可）
+    mail_to: list[str] = field(default_factory=list)
 
 
 _VALID_PROVIDERS = ("auto", "anthropic", "gemini")
@@ -105,6 +108,7 @@ def load_settings(
       GEMINI_API_KEY     Gemini（Google）のAPIキー。ANTHROPIC_API_KEY の代わりに使える
       GEMINI_MODEL       config.yaml の gemini_model を上書き
       LLM_PROVIDER       anthropic / gemini / auto（既定: 設定されているAPIキーで自動判定）
+      MAIL_TO            Slack未設定のときに本配信するメールアドレス（カンマ区切りで複数可）
       STATE_PATH         配信済みURLを記録するSQLiteファイルのパス
       SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / MAIL_FROM / SMTP_SECURITY
                          テスト配信（--to）のメール送信設定。SMTP_HOST 未設定ならメール無効
@@ -145,4 +149,5 @@ def load_settings(
         llm_provider=_resolve_provider(data, env),
         gemini_model=env.get("GEMINI_MODEL") or str(data.get("gemini_model", "gemini-3.5-flash-lite")),
         gemini_api_key=env.get("GEMINI_API_KEY") or None,
+        mail_to=parse_recipients(env.get("MAIL_TO")),
     )
