@@ -6,11 +6,11 @@ on:
     # スケジュール実行は混雑で数分〜数十分遅れることがあるため、
     # 09:00 に届くよう30分前倒ししている。遅延の実績を見て調整する。
     - cron: "30 23 * * *"
-  # 手動実行（Actions タブ → Run workflow）。入力なしで実行すると、本番と同じSlack配信になる。
+  # 手動実行（Actions タブ → Run workflow）。入力なしで実行すると、本番と同じ配信（Slack、未設定なら MAIL_TO へメール）になる。
   workflow_dispatch:
     inputs:
       to:
-        description: "テスト配信先のメールアドレス（カンマ区切りで複数可）。指定するとSlackには投稿しない。空欄ならSlackへ本番配信"
+        description: "テスト配信先のメールアドレス（カンマ区切りで複数可）。指定するとSlackにも MAIL_TO にも送らない。空欄なら本番配信（Slack、未設定なら MAIL_TO）"
         type: string
         required: false
         default: ""
@@ -71,7 +71,9 @@ jobs:
           # 要約に使うAIのキー。どちらか一方を登録すればよい（両方あれば Claude を優先）
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # 配信先: SLACK_WEBHOOK_URL があればSlack。なければ MAIL_TO（カンマ区切り）へメール
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
           # テスト配信（メール）用。使わない場合は未登録で構わない
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
