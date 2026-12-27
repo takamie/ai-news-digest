@@ -42,6 +42,24 @@ class Settings:
     state_path: Path
     slack_webhook_url: str | None
     smtp: SmtpSettings | None = None
+    llm_provider: str = "anthropic"  # anthropic / gemini（load_settings で auto を解決済み）
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_api_key: str | None = None
+
+
+_VALID_PROVIDERS = ("auto", "anthropic", "gemini")
+
+
+def _resolve_provider(data: dict, env: Mapping[str, str]) -> str:
+    """LLM_PROVIDER（環境変数）> config.yaml の llm_provider。auto は設定済みのAPIキーで判定する。"""
+    provider = (env.get("LLM_PROVIDER") or str(data.get("llm_provider") or "auto")).strip().lower()
+    if provider not in _VALID_PROVIDERS:
+        raise ValueError(f"llm_provider は {'/'.join(_VALID_PROVIDERS)} のいずれかで指定してください")
+    if provider == "auto":
+        if env.get("ANTHROPIC_API_KEY"):
+            return "anthropic"
+        return "gemini" if env.get("GEMINI_API_KEY") else "anthropic"
+    return provider
 
 
 def _load_smtp(env: Mapping[str, str]) -> SmtpSettings | None:
@@ -84,6 +102,9 @@ def load_settings(
     環境変数:
       SLACK_WEBHOOK_URL  Slack Incoming Webhook URL（秘密情報）
       ANTHROPIC_MODEL    config.yaml の model を上書き
+      GEMINI_API_KEY     Gemini（Google）のAPIキー。ANTHROPIC_API_KEY の代わりに使える
+      GEMINI_MODEL       config.yaml の gemini_model を上書き
+      LLM_PROVIDER       anthropic / gemini / auto（既定: 設定されているAPIキーで自動判定）
       STATE_PATH         配信済みURLを記録するSQLiteファイルのパス
       SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / MAIL_FROM / SMTP_SECURITY
                          テスト配信（--to）のメール送信設定。SMTP_HOST 未設定ならメール無効
@@ -121,4 +142,7 @@ def load_settings(
         state_path=Path(env.get("STATE_PATH") or DEFAULT_STATE_PATH),
         slack_webhook_url=env.get("SLACK_WEBHOOK_URL") or None,
         smtp=_load_smtp(env),
+        llm_provider=_resolve_provider(data, env),
+        gemini_model=env.get("GEMINI_MODEL") or str(data.get("gemini_model", "gemini-3.5-flash-lite")),
+        gemini_api_key=env.get("GEMINI_API_KEY") or None,
     )

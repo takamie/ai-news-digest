@@ -14,6 +14,7 @@ from .collector import collect_all
 from .config import DEFAULT_CONFIG_PATH, Settings, load_settings
 from .email_notifier import build_email, parse_recipients, send_email
 from .filtering import apply_keyword_filter, compile_keywords, deduplicate, select_candidates
+from .gemini_summarizer import summarize_gemini
 from .slack_notifier import build_message, post_to_slack
 from .storage import SeenStore
 from .summarizer import fallback_digest, summarize
@@ -73,7 +74,12 @@ def run(
         llm_failed = False
         if use_llm:
             try:
-                digest = summarize(candidates, settings.max_items, settings.model)
+                if settings.llm_provider == "gemini":
+                    digest = summarize_gemini(
+                        candidates, settings.max_items, settings.gemini_model, settings.gemini_api_key or ""
+                    )
+                else:
+                    digest = summarize(candidates, settings.max_items, settings.model)
                 if not digest.items:
                     log.warning("LLMが記事を1件も選びませんでした")
                     digest, llm_failed = None, True
@@ -167,8 +173,23 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("SMTP_HOST が設定されていません（--dry-run なら不要。設定は README 参照）")
     elif not args.dry_run and not settings.slack_webhook_url:
         raise SystemExit("SLACK_WEBHOOK_URL が設定されていません（--dry-run なら不要）")
-    if not args.no_llm and not os.environ.get("ANTHROPIC_API_KEY"):
-        raise SystemExit("ANTHROPIC_API_KEY が設定されていません（--no-llm なら不要）")
+    if not args.no_llm:
+        if settings.llm_provider == "gemini":
+            if not settings.gemini_api_key:
+                raise SystemExit("GEMINI_API_KEY が設定されていません（--no-llm なら不要）")
+        else:
+            anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "")
+            if not anthropic_key:
+                raise SystemExit(
+                    "APIキーが設定されていません。ANTHROPIC_API_KEY（Claude）または "
+                    "GEMINI_API_KEY（Gemini）を設定してください（--no-llm なら不要）"
+                )
+            if anthropic_key.startswith("AIza"):
+                # Googleのキーを ANTHROPIC_API_KEY という名前で登録してしまった場合
+                raise SystemExit(
+                    "ANTHROPIC_API_KEY に入っているのは Google（Gemini）のAPIキーのようです。"
+                    "名前を GEMINI_API_KEY に変えて登録し直してください"
+                )
 
     return run(
         settings,
