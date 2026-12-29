@@ -16,39 +16,65 @@ from typing import Any, Sequence
 import requests
 
 from .models import Article, Digest
-from .summarizer import SYSTEM_PROMPT, build_digest, format_candidates
+from .summarizer import (
+    LECTURE_PROMPT,
+    SYSTEM_PROMPT,
+    build_digest,
+    format_candidates,
+    format_topics,
+)
 
 log = logging.getLogger(__name__)
 
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
-# Anthropic版はツール呼び出しで出力を受け取るが、Gemini版はJSONで直接返させる
-GEMINI_SYSTEM_PROMPT = SYSTEM_PROMPT.replace(
-    "回答は必ず submit_digest ツールで提出する。",
-    "回答は次の形式のJSONのみで返す（前後に説明文やコードブロックを付けない）: "
-    '{"overview": "...", "items": [{"id": 1, "title_ja": "...", "summary_ja": "..."}]}',
+_JSON_EXAMPLE = '{"overview": "...", "items": [{"id": 1, "title_ja": "...", "summary_ja": "..."}]}'
+_JSON_EXAMPLE_LECTURE = (
+    '{"overview": "...", "items": [{"id": 1, "topic_id": 3, "title_ja": "...", '
+    '"summary_ja": "...", "connection_ja": "..."}]}'
 )
 
-# Gemini の responseSchema（OpenAPI形式。型名は大文字）
-GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
-    "type": "OBJECT",
-    "properties": {
-        "overview": {"type": "STRING"},
-        "items": {
-            "type": "ARRAY",
+
+def system_prompt(lecture: bool = False) -> str:
+    """Anthropic版はツール呼び出しで出力を受け取るが、Gemini版はJSONで直接返させる。"""
+    example = _JSON_EXAMPLE_LECTURE if lecture else _JSON_EXAMPLE
+    base = SYSTEM_PROMPT.replace(
+        "回答は必ず submit_digest ツールで提出する。",
+        f"回答は次の形式のJSONのみで返す（前後に説明文やコードブロックを付けない）: {example}",
+    )
+    return base + (LECTURE_PROMPT if lecture else "")
+
+
+# 互換用: 講義連動でない場合のプロンプト
+GEMINI_SYSTEM_PROMPT = system_prompt(False)
+
+
+def response_schema(lecture: bool = False) -> dict[str, Any]:
+    """Gemini の responseSchema（OpenAPI形式。型名は大文字）。"""
+    props: dict[str, Any] = {
+        "id": {"type": "INTEGER"},
+        "title_ja": {"type": "STRING"},
+        "summary_ja": {"type": "STRING"},
+    }
+    required = ["id", "title_ja", "summary_ja"]
+    if lecture:
+        props["topic_id"] = {"type": "INTEGER"}
+        props["connection_ja"] = {"type": "STRING"}
+        required += ["topic_id", "connection_ja"]
+    return {
+        "type": "OBJECT",
+        "properties": {
+            "overview": {"type": "STRING"},
             "items": {
-                "type": "OBJECT",
-                "properties": {
-                    "id": {"type": "INTEGER"},
-                    "title_ja": {"type": "STRING"},
-                    "summary_ja": {"type": "STRING"},
-                },
-                "required": ["id", "title_ja", "summary_ja"],
+                "type": "ARRAY",
+                "items": {"type": "OBJECT", "properties": props, "required": required},
             },
         },
-    },
-    "required": ["overview", "items"],
-}
+        "required": ["overview", "items"],
+    }
+
+
+GEMINI_RESPONSE_SCHEMA: dict[str, Any] = response_schema(False)
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
@@ -95,19 +121,32 @@ def summarize_gemini(
     *,
     timeout: float = 90.0,
     max_output_tokens: int = 8192,
+    topics: Sequence[str] | None = None,
 ) -> Digest:
-    """候補記事から重要なものを選び、日本語で要約する（Gemini 1回呼び出し）。"""
+    """候補記事から重要なものを選び、日本語で要約する（Gemini 1回呼び出し）。
+
+    topics（講義トピック）を渡すと、講義連動モードになる。
+    """
+    lecture = bool(topics)
     url = GEMINI_ENDPOINT.format(model=model)
-    user_prompt = (
-        f"以下は候補記事です。重要度の高いものを最大{max_items}件選び、JSONで回答してください。\n\n"
-        + format_candidates(candidates)
-    )
+    if lecture:
+        user_prompt = (
+            f"以下は講義トピック一覧と候補記事です。講義トピックと関連する重要な記事を最大{max_items}件選び、"
+            "JSONで回答してください。\n\n"
+            f"## 講義トピック一覧\n{format_topics(topics or [])}\n\n"
+            f"## 候補記事\n{format_candidates(candidates)}"
+        )
+    else:
+        user_prompt = (
+            f"以下は候補記事です。重要度の高いものを最大{max_items}件選び、JSONで回答してください。\n\n"
+            + format_candidates(candidates)
+        )
     body: dict[str, Any] = {
-        "systemInstruction": {"parts": [{"text": GEMINI_SYSTEM_PROMPT}]},
+        "systemInstruction": {"parts": [{"text": system_prompt(lecture)}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "responseSchema": GEMINI_RESPONSE_SCHEMA,
+            "responseSchema": response_schema(lecture),
             "maxOutputTokens": max_output_tokens,
         },
     }
@@ -120,4 +159,4 @@ def summarize_gemini(
         resp = _post(url, api_key, {**body, "generationConfig": retry_config}, timeout=timeout)
     if resp.status_code != 200:
         raise RuntimeError(f"Gemini APIエラー {resp.status_code}: {resp.text[:300]}")
-    return build_digest(_extract_json(resp.json()), candidates, max_items)
+    return build_digest(_extract_json(resp.json()), candidates, max_items, topics)

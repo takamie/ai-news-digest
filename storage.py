@@ -22,6 +22,10 @@ class SeenStore:
             " title TEXT,"
             " sent_at TEXT NOT NULL)"
         )
+        # 承認待ちの下書き・講義資料のハッシュ・実行日など、小さな状態の置き場
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
         self._conn.commit()
 
     def __enter__(self) -> "SeenStore":
@@ -32,6 +36,22 @@ class SeenStore:
 
     def close(self) -> None:
         self._conn.close()
+
+    def get_kv(self, key: str) -> str | None:
+        row = self._conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_kv(self, key: str, value: str) -> None:
+        self._conn.execute(
+            "INSERT INTO kv (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+        self._conn.commit()
+
+    def delete_kv(self, key: str) -> None:
+        self._conn.execute("DELETE FROM kv WHERE key = ?", (key,))
+        self._conn.commit()
 
     def filter_unseen(self, articles: Iterable[Article]) -> list[Article]:
         unseen: list[Article] = []

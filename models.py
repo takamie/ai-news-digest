@@ -33,9 +33,57 @@ class DigestItem:
     article: Article
     title_ja: str
     summary_ja: str
+    # 講義連動モードのみ: 関連する講義トピックと、「講義の技術・理論がこの出来事とどう関係するか」の解説
+    topic: str = ""
+    connection_ja: str = ""
 
 
 @dataclass(frozen=True)
 class Digest:
     overview: str
     items: list[DigestItem]
+
+
+def digest_to_dict(digest: Digest) -> dict:
+    """承認待ちの下書きとして保存するため、JSONにできる形へ変換する。"""
+    return {
+        "overview": digest.overview,
+        "items": [
+            {
+                "title": i.article.title,
+                "url": i.article.url,
+                "source": i.article.source,
+                "published": i.article.published.isoformat(),
+                "summary": i.article.summary,
+                "requires_keyword_match": i.article.requires_keyword_match,
+                "title_ja": i.title_ja,
+                "summary_ja": i.summary_ja,
+                "topic": i.topic,
+                "connection_ja": i.connection_ja,
+            }
+            for i in digest.items
+        ],
+    }
+
+
+def digest_from_dict(data: dict) -> Digest:
+    items = []
+    for e in data.get("items", []):
+        article = Article(
+            title=e["title"],
+            url=e["url"],
+            source=e["source"],
+            published=datetime.fromisoformat(e["published"]),
+            summary=e.get("summary", ""),
+            requires_keyword_match=bool(e.get("requires_keyword_match", False)),
+        )
+        items.append(
+            DigestItem(
+                article=article,
+                title_ja=e["title_ja"],
+                summary_ja=e.get("summary_ja", ""),
+                topic=e.get("topic", ""),
+                connection_ja=e.get("connection_ja", ""),
+            )
+        )
+    return Digest(overview=data.get("overview", ""), items=items)

@@ -23,6 +23,7 @@ def make_settings(tmp_path, max_items: int = 2) -> Settings:
         model="claude-haiku-5-5",
         state_path=tmp_path / "state.db",
         slack_webhook_url="https://hooks.slack.test/x",
+        materials_dir=str(tmp_path / "no-materials"),  # 実行場所に依存しないよう、存在しない場所を指す
     )
 
 

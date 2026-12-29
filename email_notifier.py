@@ -1,48 +1,17 @@
 from __future__ import annotations
 
 import logging
-import re
 import smtplib
 import ssl
 from datetime import datetime
 from email.message import EmailMessage
 from html import escape
-from typing import Iterable
 
 from .config import SmtpSettings
 from .models import Digest
+from .recipients import parse_recipients  # noqa: F401  (従来の import 先を維持)
 
 log = logging.getLogger(__name__)
-
-# 簡易チェック。空白・引用符・区切り文字を含むものは弾く（ヘッダインジェクション対策を兼ねる）
-_EMAIL_RE = re.compile(r"^[^@\s<>,;\"']+@[^@\s<>,;\"']+\.[^@\s<>,;\"']+$")
-_SPLIT_RE = re.compile(r"[,\s;]+")
-
-
-def parse_recipients(raw: str | Iterable[str] | None) -> list[str]:
-    """宛先文字列を検証してリストにする。
-
-    カンマ・空白・セミコロン区切りの複数指定、および複数回の指定に対応する。
-    重複（大文字小文字は区別しない）は先に現れたものを残す。不正なアドレスがあれば ValueError。
-    """
-    if raw is None:
-        return []
-    chunks = [raw] if isinstance(raw, str) else list(raw)
-    addresses: list[str] = []
-    invalid: list[str] = []
-    seen: set[str] = set()
-    for chunk in chunks:
-        for token in _SPLIT_RE.split(chunk.strip()):
-            if not token:
-                continue
-            if not _EMAIL_RE.match(token):
-                invalid.append(token)
-            elif token.lower() not in seen:
-                seen.add(token.lower())
-                addresses.append(token)
-    if invalid:
-        raise ValueError("メールアドレスの形式が不正です: " + ", ".join(invalid))
-    return addresses
 
 
 def _is_http_url(url: str) -> bool:
@@ -75,6 +44,9 @@ def build_email(
         lines.append(f"   {item.article.url}")
         if item.summary_ja:
             lines.append(f"   {item.summary_ja}")
+        if item.connection_ja:
+            label = f"【講義との関連: {item.topic}】" if item.topic else "【講義との関連】"
+            lines.append(f"   {label}{item.connection_ja}")
         lines.append(f"   ({item.article.source})")
         lines.append("")
     lines.append("※ 要約はAIが生成しています。詳細は各リンク先の元記事をご確認ください。")
@@ -96,6 +68,13 @@ def build_email(
         parts.append(f'<h3 style="margin:16px 0 4px;font-size:16px">{heading}</h3>')
         if item.summary_ja:
             parts.append(f'<p style="margin:0 0 4px">{escape(item.summary_ja)}</p>')
+        if item.connection_ja:
+            label = f"講義との関連（{item.topic}）" if item.topic else "講義との関連"
+            parts.append(
+                '<p style="margin:0 0 4px;padding:6px 10px;background:#f3f7ff;'
+                f'border-left:3px solid #4a7bd0">📚 <b>{escape(label)}</b>: '
+                f"{escape(item.connection_ja)}</p>"
+            )
         parts.append(
             f'<p style="margin:0;color:#777;font-size:12px">{escape(item.article.source)}</p>'
         )
