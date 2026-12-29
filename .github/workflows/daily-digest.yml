@@ -2,13 +2,19 @@ name: Daily AI News Digest
 
 on:
   schedule:
-    # GitHub Actions の cron は UTC。30 23 * * * = 毎日 08:30 JST。
-    # スケジュール実行は混雑で数分〜数十分遅れることがあるため、
-    # 09:00 に届くよう30分前倒ししている。遅延の実績を見て調整する。
-    - cron: "30 23 * * *"
+    # GitHub Actions の cron は UTC。23〜05時(UTC) = 08:00〜14:59 JST の間、30分おきに起動する。
+    #  - 承認なし: 8時以降の最初の実行で1日1回だけ配信する
+    #  - 承認あり: 8時以降の最初の実行で運営へ確認依頼を送り、以降は返信（OK/NG）を確認する
+    # スケジュール実行は混雑で遅れることがあるため、1回きりではなく複数回起動する方式にしている。
+    - cron: "*/30 23,0-5 * * *"
   # 手動実行（Actions タブ → Run workflow）。入力なしで実行すると、本番と同じ配信（Slack、未設定なら MAIL_TO へメール）になる。
   workflow_dispatch:
     inputs:
+      mode:
+        description: "承認つき配信の動作。auto=状況に応じて自動 / prepare=確認依頼を今すぐ送る / deliver=返信を確認して配信 / direct=承認なしで今すぐ配信"
+        type: choice
+        options: [auto, prepare, deliver, direct]
+        default: auto
       to:
         description: "テスト配信先のメールアドレス（カンマ区切りで複数可）。指定するとSlackにも MAIL_TO にも送らない。空欄なら本番配信（Slack、未設定なら MAIL_TO）"
         type: string
@@ -56,15 +62,22 @@ jobs:
       - name: Install
         run: pip install .
 
-      # 配信済みURLのSQLiteを実行間で引き継ぐ。
-      # keyを毎回ユニークにして保存し、restore-keysで直近のものを復元する。
+      # 配信済みURL・承認待ちの内容・講義資料の状態を入れたSQLiteを、実行間で引き継ぐ。
+      # 復元は直近のものを使い、状態が変わった実行だけ新しいkeyで保存する（30分おきの起動で無駄な保存をしない）。
       - name: Restore state
-        uses: actions/cache@v4
+        id: restore
+        uses: actions/cache/restore@v4
         with:
           path: data/state.db
-          key: digest-state-${{ github.run_id }}
+          key: digest-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             digest-state-
+
+      - name: Fingerprint state (before)
+        id: before
+        run: |
+          mkdir -p data
+          if [ -f data/state.db ]; then echo "sum=$(sha256sum data/state.db | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"; else echo "sum=none" >> "$GITHUB_OUTPUT"; fi
 
       - name: Run digest
         env:
@@ -74,6 +87,10 @@ jobs:
           # 配信先: SLACK_WEBHOOK_URL があればSlack。なければ MAIL_TO（カンマ区切り）へメール
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
+          # 運営（承認者）のアドレス。設定すると、配信前に確認依頼が届き、返信（OK/NG）で配信が実行される
+          APPROVER_EMAIL: ${{ secrets.APPROVER_EMAIL }}
+          # 返信を読むIMAPサーバー（省略可。Gmailなら自動で imap.gmail.com）
+          IMAP_HOST: ${{ secrets.IMAP_HOST }}
           # テスト配信（メール）用。使わない場合は未登録で構わない
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -83,6 +100,8 @@ jobs:
           SMTP_SECURITY: ${{ secrets.SMTP_SECURITY }}
           STATE_PATH: data/state.db
           # 手動実行の入力は、シェルに直接埋め込まず環境変数経由で渡す（コマンドインジェクション対策）
+          INPUT_MODE: ${{ inputs.mode }}
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_TO: ${{ inputs.to }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_IGNORE_SEEN: ${{ inputs.ignore_seen }}
@@ -90,9 +109,23 @@ jobs:
           INPUT_NO_LLM: ${{ inputs.no_llm }}
         run: |
           args=()
+          if [ "$EVENT_NAME" = "schedule" ]; then args+=(--scheduled); fi
+          if [ -n "$INPUT_MODE" ]; then args+=(--mode "$INPUT_MODE"); fi
           if [ -n "$INPUT_TO" ]; then args+=(--to "$INPUT_TO"); fi
           if [ "$INPUT_DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           if [ "$INPUT_IGNORE_SEEN" = "true" ]; then args+=(--ignore-seen); fi
           if [ -n "$INPUT_LOOKBACK_HOURS" ]; then args+=(--lookback-hours "$INPUT_LOOKBACK_HOURS"); fi
           if [ "$INPUT_NO_LLM" = "true" ]; then args+=(--no-llm); fi
           python -m ai_news_digest "${args[@]}"
+
+      - name: Fingerprint state (after)
+        id: after
+        run: |
+          if [ -f data/state.db ]; then echo "sum=$(sha256sum data/state.db | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"; else echo "sum=none" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Save state
+        if: success() && steps.before.outputs.sum != steps.after.outputs.sum && steps.after.outputs.sum != 'none'
+        uses: actions/cache/save@v4
+        with:
+          path: data/state.db
+          key: digest-state-${{ github.run_id }}-${{ github.run_attempt }}
