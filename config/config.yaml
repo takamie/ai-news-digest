@@ -53,21 +53,32 @@ keywords:
   - 人工知能
 
 # 収集元（RSS/Atom）。上にあるものほど優先（重複記事は先に見つかった方を残す）。
+# 方針: 実装・使い方の記事ではなく、世の中の動向（発表・提携・規制・市場・事件・社会への影響）を中心に集める。
+#   公式プレスリリース／ニュースルーム → テック系ニュースサイト・Webメディア の順に並べている。
 # keyword_filter: false = AI専門フィードなので全件を対象 / true = 一般フィードなのでキーワードで絞る
-# ※ URLは変更されることがあります。--dry-run で取得状況をログ確認してください。
+# ※ URLは変更・廃止されることがあります。取得できないソースがあっても、他のソースで配信は続きます
+#   （--dry-run で取得状況をログ確認し、失敗するものは削除・差し替えしてください）。
 sources:
+  # --- 公式プレスリリース・ニュースルーム ---
   - name: OpenAI News
     url: https://openai.com/news/rss.xml
     keyword_filter: false
   - name: Google DeepMind Blog
     url: https://deepmind.google/blog/rss.xml
     keyword_filter: false
-  - name: Hugging Face Blog
-    url: https://huggingface.co/blog/feed.xml
+  - name: Google The Keyword (AI)
+    url: https://blog.google/technology/ai/rss/
     keyword_filter: false
-  - name: Simon Willison's Weblog
-    url: https://simonwillison.net/atom/everything/
+  - name: Microsoft On the Issues / AI
+    url: https://blogs.microsoft.com/ai/feed/
+    keyword_filter: false
+  - name: NVIDIA Blog
+    url: https://blogs.nvidia.com/feed/
     keyword_filter: true
+  - name: Microsoft News Center Japan
+    url: https://news.microsoft.com/ja-jp/feed/
+    keyword_filter: true
+  # --- テック系ニュースサイト・Webメディア（海外） ---
   - name: TechCrunch AI
     url: https://techcrunch.com/category/artificial-intelligence/feed/
     keyword_filter: false
@@ -77,15 +88,28 @@ sources:
   - name: MIT Technology Review AI
     url: https://www.technologyreview.com/topic/artificial-intelligence/feed
     keyword_filter: false
-  - name: Hacker News (100pt+)
-    url: https://hnrss.org/frontpage?points=100
-    keyword_filter: true
+  - name: Ars Technica AI
+    url: https://arstechnica.com/ai/feed/
+    keyword_filter: false
+  - name: VentureBeat AI
+    url: https://venturebeat.com/category/ai/feed/
+    keyword_filter: false
+  - name: WIRED AI
+    url: https://www.wired.com/feed/tag/ai/latest/rss
+    keyword_filter: false
+  # --- テック系ニュースサイト・Webメディア（国内） ---
   - name: ITmedia AI+
     url: https://rss.itmedia.co.jp/rss/2.0/aiplus.xml
     keyword_filter: false
-  - name: Zenn LLM
-    url: https://zenn.dev/topics/llm/feed
-    keyword_filter: false
+  - name: ITmedia NEWS
+    url: https://rss.itmedia.co.jp/rss/2.0/news_bursts.xml
+    keyword_filter: true
+  - name: Impress Watch
+    url: https://www.watch.impress.co.jp/data/rss/1.0/ipw/feed.rdf
+    keyword_filter: true
+  - name: GIGAZINE
+    url: https://gigazine.net/news/rss_2.0/
+    keyword_filter: true
   - name: Publickey
     url: https://www.publickey1.jp/atom.xml
     keyword_filter: true
