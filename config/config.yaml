@@ -12,7 +12,17 @@ summary_max_chars: 400   # 各候補記事の概要をLLMに渡す際の最大�
 state_retention_days: 30 # 配信済みURLの記録を保持する日数
 
 # --- 要約 ---
-llm_provider: auto       # auto / anthropic / gemini。auto は設定済みのAPIキー（ANTHROPIC_API_KEY か GEMINI_API_KEY）で自動判定
+# --- 講義連動 ---
+# このフォルダの講義資料（PDF / .md / .txt）のスライド見出しを「講義トピック」として使い、
+# 各トピックが実社会でどう使われているかを、最新ニュースと結びつけて紹介する。
+# 毎回の実行でファイルの更新を検出する。フォルダが空・存在しなければ、通常のニュース要約になる。
+materials_dir: materials
+
+# --- 配信前の承認（環境変数 APPROVER_EMAIL を設定したときだけ有効）---
+approval_prepare_hour: 8   # 定期実行では、この時刻（timezone）以降に、その日の下書きを作って承認依頼を送る
+approval_timeout_hours: 6  # 依頼から、この時間のうちに返信がなければ、その日の配信は行わない
+
+llm_provider: auto      # auto / anthropic / gemini。auto は設定済みのAPIキー（ANTHROPIC_API_KEY か GEMINI_API_KEY）で自動判定
 model: claude-haiku-5-5  # Claude使用時。環境変数 ANTHROPIC_MODEL で上書き可。品質重視なら claude-sonnet-5-5
 gemini_model: gemini-3.5-flash-lite  # Gemini使用時。環境変数 GEMINI_MODEL で上書き可
 

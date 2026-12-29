@@ -30,6 +30,16 @@ class SmtpSettings:
 
 
 @dataclass(frozen=True)
+class ImapSettings:
+    """承認メールへの返信を読むための受信設定（SMTPと同じアカウントを使う）。"""
+
+    host: str
+    port: int
+    username: str
+    password: str
+
+
+@dataclass(frozen=True)
 class Settings:
     sources: list[Source]
     keywords: list[str]
@@ -48,6 +58,34 @@ class Settings:
     gemini_api_key: str | None = None
     # Slack未設定のときの本配信先（環境変数 MAIL_TO。カンマ区切りで複数可）
     mail_to: list[str] = field(default_factory=list)
+    # 講義連動: このフォルダの講義資料のスライド見出しを、講義トピックとして使う
+    materials_dir: str = "materials"
+    # 配信前の承認（APPROVER_EMAIL 未設定なら無効で、従来どおり即時に配信する）
+    approvers: list[str] = field(default_factory=list)
+    approval_prepare_hour: int = 8
+    approval_timeout_hours: int = 6
+    approval_require_auth: bool = True
+    imap: ImapSettings | None = None
+
+
+def _infer_imap_host(smtp_host: str) -> str | None:
+    host = smtp_host.strip().lower()
+    if host == "smtp.office365.com":
+        return "outlook.office365.com"
+    if host.startswith("smtp."):
+        return "imap." + host[len("smtp."):]
+    return None
+
+
+def _load_imap(env: Mapping[str, str], smtp: SmtpSettings | None) -> ImapSettings | None:
+    """SMTPと同じアカウントで、返信を読む。SMTP未設定、またはホストが推測できなければ None。"""
+    if smtp is None or not smtp.username or not smtp.password:
+        return None
+    host = (env.get("IMAP_HOST") or "").strip() or _infer_imap_host(smtp.host)
+    if not host:
+        return None
+    port = int((env.get("IMAP_PORT") or "").strip() or 993)
+    return ImapSettings(host=host, port=port, username=smtp.username, password=smtp.password)
 
 
 _VALID_PROVIDERS = ("auto", "anthropic", "gemini")
@@ -109,6 +147,9 @@ def load_settings(
       GEMINI_MODEL       config.yaml の gemini_model を上書き
       LLM_PROVIDER       anthropic / gemini / auto（既定: 設定されているAPIキーで自動判定）
       MAIL_TO            Slack未設定のときに本配信するメールアドレス（カンマ区切りで複数可）
+      APPROVER_EMAIL     配信前に確認依頼を送る運営のアドレス（設定すると承認フローが有効。複数可）
+      IMAP_HOST/IMAP_PORT 承認の返信を読む受信サーバー（省略時は SMTP_HOST から推測。例: imap.gmail.com）
+      APPROVAL_REQUIRE_AUTH 0 にすると、返信の送信元認証（DKIM/DMARC）の確認を省く（既定は確認する）
       STATE_PATH         配信済みURLを記録するSQLiteファイルのパス
       SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / MAIL_FROM / SMTP_SECURITY
                          テスト配信（--to）のメール送信設定。SMTP_HOST 未設定ならメール無効
@@ -133,6 +174,14 @@ def load_settings(
     if not 1 <= max_items <= 30:
         raise ValueError("config: max_items は 1〜30 で指定してください")
 
+    prepare_hour = int(data.get("approval_prepare_hour", 8))
+    timeout_hours = int(data.get("approval_timeout_hours", 6))
+    if not 0 <= prepare_hour <= 23:
+        raise ValueError("config: approval_prepare_hour は 0〜23 で指定してください")
+    if not 1 <= timeout_hours <= 48:
+        raise ValueError("config: approval_timeout_hours は 1〜48 で指定してください")
+
+    smtp = _load_smtp(env)
     return Settings(
         sources=sources,
         keywords=[str(k) for k in data.get("keywords") or []],
@@ -145,9 +194,16 @@ def load_settings(
         model=env.get("ANTHROPIC_MODEL") or str(data.get("model", "claude-haiku-5-5")),
         state_path=Path(env.get("STATE_PATH") or DEFAULT_STATE_PATH),
         slack_webhook_url=env.get("SLACK_WEBHOOK_URL") or None,
-        smtp=_load_smtp(env),
+        smtp=smtp,
         llm_provider=_resolve_provider(data, env),
         gemini_model=env.get("GEMINI_MODEL") or str(data.get("gemini_model", "gemini-3.5-flash-lite")),
         gemini_api_key=env.get("GEMINI_API_KEY") or None,
         mail_to=parse_recipients(env.get("MAIL_TO")),
+        materials_dir=str(data.get("materials_dir") or "materials"),
+        approvers=parse_recipients(env.get("APPROVER_EMAIL")),
+        approval_prepare_hour=prepare_hour,
+        approval_timeout_hours=timeout_hours,
+        approval_require_auth=(env.get("APPROVAL_REQUIRE_AUTH") or "1").strip().lower()
+        not in ("0", "false", "no", "off"),
+        imap=_load_imap(env, smtp),
     )
