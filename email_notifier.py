@@ -8,7 +8,7 @@ from email.message import EmailMessage
 from html import escape
 
 from .config import SmtpSettings
-from .models import Digest
+from .models import Digest, relation_label
 from .recipients import parse_recipients  # noqa: F401  (従来の import 先を維持)
 
 log = logging.getLogger(__name__)
@@ -45,8 +45,7 @@ def build_email(
         if item.summary_ja:
             lines.append(f"   {item.summary_ja}")
         if item.connection_ja:
-            label = f"【講義との関連: {item.topic}】" if item.topic else "【講義との関連】"
-            lines.append(f"   {label}{item.connection_ja}")
+            lines.append(f"   【{relation_label(item.topic)}】{item.connection_ja}")
         lines.append(f"   ({item.article.source})")
         lines.append("")
     lines.append("※ 要約はAIが生成しています。詳細は各リンク先の元記事をご確認ください。")
@@ -69,7 +68,7 @@ def build_email(
         if item.summary_ja:
             parts.append(f'<p style="margin:0 0 4px">{escape(item.summary_ja)}</p>')
         if item.connection_ja:
-            label = f"講義との関連（{item.topic}）" if item.topic else "講義との関連"
+            label = relation_label(item.topic)
             parts.append(
                 '<p style="margin:0 0 4px;padding:6px 10px;background:#f3f7ff;'
                 f'border-left:3px solid #4a7bd0">📚 <b>{escape(label)}</b>: '

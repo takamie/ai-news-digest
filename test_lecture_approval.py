@@ -456,5 +456,14 @@ def test_topic_with_session_shown_in_email_and_slack():
     item = DigestItem(make_article("A", "https://e.com/1"), "題", "要約", "【第3回】サブエージェント", "関連")
     digest = Digest("o", [item])
     mail = build_email(digest, NOW, sender="a@b.c", recipients=["x@y.z"])
-    assert "【第3回】サブエージェント" in mail.get_body(preferencelist=("plain",)).get_content()
-    assert "【第3回】サブエージェント" in json.dumps(build_message(digest, NOW), ensure_ascii=False)
+    expect = "第3回関連記事｜講義との関連（サブエージェント）"
+    assert expect in mail.get_body(preferencelist=("plain",)).get_content()
+    assert expect in mail.get_body(preferencelist=("html",)).get_content()
+    assert expect in json.dumps(build_message(digest, NOW), ensure_ascii=False)
+
+
+def test_relation_label_without_session():
+    from ai_news_digest.models import relation_label
+
+    assert relation_label("MCP") == "講義との関連（MCP）"
+    assert relation_label("") == "講義との関連"
