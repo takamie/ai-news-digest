@@ -1,6 +1,6 @@
 # ai-news-digest
 
-AI・LLM・AIエージェント関連のニュースを毎朝自動で収集し、日本語で要約して Slack チャンネルに配信します。
+AIエージェント講座関連のニュースを毎朝自動で収集し、日本語で要約して Slack チャンネルに配信します。
 
 - 収集: RSS/Atom（`config/config.yaml` で追加・変更）
 - 絞り込み: キーワード判定 → 配信済み除外 → 重複排除 → 新しい順に最大30件
@@ -15,7 +15,7 @@ cron(GitHub Actions)
   → collector     RSSを並列取得（1ソースが落ちても続行）
   → filtering     キーワード絞り込み / URL・タイトル類似で重複排除
   → storage       配信済みURL(SQLite)を除外
-  → summarizer    Claudeが重要記事を選定＋日本語要約（idで元記事に紐づけ）
+  → summarizer    AIが重要記事を選定＋日本語要約（idで元記事に紐づけ）
   → slack_notifier 投稿 → 配信した記事のURLを記録
 ```
 
@@ -35,7 +35,7 @@ ai-news-digest/
 │   ├── collector.py       # RSS取得
 │   ├── filtering.py       # キーワード判定・重複排除・候補選定
 │   ├── storage.py         # 配信済みURLの記録(SQLite)
-│   ├── summarizer.py      # Claudeによる選定・要約
+│   ├── summarizer.py      # AIによる選定・要約
 │   ├── gemini_summarizer.py # Geminiによる選定・要約（REST）
 │   ├── slack_notifier.py  # Slackメッセージ生成・投稿
 │   ├── email_notifier.py  # メール生成・SMTP送信（MAIL_TO への配信、--to のテスト配信）
