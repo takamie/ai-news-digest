@@ -7,7 +7,7 @@ from typing import Any
 
 import requests
 
-from .models import Digest
+from .models import Digest, relation_label
 
 log = logging.getLogger(__name__)
 
@@ -44,8 +44,9 @@ def build_message(digest: Digest, now_local: datetime) -> dict[str, Any]:
         if item.summary_ja:
             lines.append(_escape(item.summary_ja[:600]))
         if item.connection_ja:
-            label = f"（{_escape(item.topic[:80])}）" if item.topic else ""
-            lines.append(f"📚 *講義との関連*{label}: {_escape(item.connection_ja[:400])}")
+            lines.append(
+                f"📚 *{_escape(relation_label(item.topic)[:100])}*: {_escape(item.connection_ja[:400])}"
+            )
         lines.append(f"_{_escape(item.article.source)}_")
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(lines)}})
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -87,3 +88,16 @@ def digest_from_dict(data: dict) -> Digest:
             )
         )
     return Digest(overview=data.get("overview", ""), items=items)
+
+
+def split_topic(topic: str) -> tuple[str, str]:
+    """「【第3回】サブエージェント」→ ("第3回", "サブエージェント")。講義回がなければ ("", topic)。"""
+    m = re.match(r"^【(第\d+回)】\s*(.*)$", topic or "")
+    return (m.group(1), m.group(2)) if m else ("", topic or "")
+
+
+def relation_label(topic: str) -> str:
+    """「講義との関連」の見出し。例: 「第3回関連記事｜講義との関連（サブエージェント）」"""
+    session, title = split_topic(topic)
+    head = f"{session}関連記事｜講義との関連" if session else "講義との関連"
+    return f"{head}（{title}）" if title else head

@@ -27,7 +27,7 @@ from .config import DEFAULT_CONFIG_PATH, Settings, load_settings
 from .email_notifier import build_email, send_email
 from .filtering import apply_keyword_filter, compile_keywords, deduplicate, select_candidates
 from .gemini_summarizer import summarize_gemini
-from .materials import sync_materials
+from .materials import sync_materials, topic_keywords
 from .models import Digest
 from .recipients import parse_recipients
 from .slack_notifier import build_message, post_to_slack
@@ -86,7 +86,9 @@ def _make_digest(
     if len(failed) == len(settings.sources):
         raise RuntimeError("すべてのソースの取得に失敗しました")
 
-    articles = apply_keyword_filter(articles, compile_keywords(settings.keywords))
+    # 一般フィードの絞り込みには、講義のキーワード（RAG、MCP Server など）も加える
+    keywords = list(settings.keywords) + [k for k in topic_keywords(topics) if k not in settings.keywords]
+    articles = apply_keyword_filter(articles, compile_keywords(keywords))
     if ignore_seen:
         log.info("配信済みの除外をスキップします（--ignore-seen）")
     else:
@@ -229,8 +231,8 @@ def _run_approval(
                     log.info("却下されたため、本日分は配信しません")
                     clear_pending(store)
                     return 0
-                log.info("承認の返信を待っています（回答期限: %s）",
-                         pending.expires_at.astimezone(ZoneInfo(settings.timezone)).strftime("%H:%M"))
+                log.info("承認の返信を待っています（対象の依頼メールの件名末尾: #%s / 回答期限: %s）",
+                         pending.token, pending.expires_at.astimezone(ZoneInfo(settings.timezone)).strftime("%H:%M"))
                 return 0
         if mode == "deliver":
             log.info("承認待ちの依頼はありません")

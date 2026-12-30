@@ -209,11 +209,16 @@ def _body_text(msg: Message) -> str:
         return ""
 
 
-def _authenticated(msg: Message, from_addr: str) -> bool:
-    """最上位（自分のサーバが付けた）Authentication-Results が、差出人の正しさを示しているか。"""
+def _authenticated(msg: Message, from_addr: str, owner: str = "") -> bool:
+    """最上位（自分のサーバが付けた）Authentication-Results が、差出人の正しさを示しているか。
+
+    例外: メールボックスの持ち主自身のアドレスからの返信で、Authentication-Results が1つもないものは信頼する。
+    外部から届いたメールは、受信サーバが必ずこのヘッダを付ける。付いていないのは、同じアカウントから
+    ログイン済みの状態で送られた（外部を経由していない）メールだけで、なりすましはできない。
+    """
     header = msg.get_all("Authentication-Results") or []
     if not header:
-        return False
+        return bool(owner) and from_addr.lower() == owner.lower()
     top = str(header[0]).lower()  # 先頭＝受信サーバが最後に付けたもの。下位は送信側が偽装できる
     if re.search(r"\bdmarc=pass\b", top):
         return True
@@ -269,8 +274,12 @@ def check_reply(
             if from_addr not in allowed:
                 log.warning("承認者以外からの返信を無視しました: %s（承認者: %s）", from_addr, ", ".join(sorted(allowed)))
                 continue
-            if require_auth and not _authenticated(msg, from_addr):
-                log.warning("送信元の認証（DMARC/DKIM）を確認できない返信を無視しました: %s", from_addr)
+            if require_auth and not _authenticated(msg, from_addr, imap.username):
+                results = " ".join(str(msg.get("Authentication-Results", "(なし)")).split())
+                log.warning(
+                    "送信元の認証（DMARC/DKIM）を確認できない返信を無視しました。差出人: %s / 認証結果: %s",
+                    from_addr, results[:200],
+                )
                 continue
             body = _body_text(msg)
             result = parse_decision(body)
