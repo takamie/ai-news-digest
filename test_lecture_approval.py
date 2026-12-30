@@ -489,3 +489,11 @@ def test_label_shows_theme_and_keyword():
     from ai_news_digest.models import relation_label
 
     assert relation_label("【第5回】基盤モデルとデータ／RAG") == "第5回関連記事｜講義との関連（基盤モデルとデータ／RAG）"
+
+
+def test_password_whitespace_is_removed(tmp_path):
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("sources:\n  - {name: S, url: 'https://e.com/f'}\nkeywords: [LLM]\n", encoding="utf-8")
+    env = {"SMTP_HOST": "smtp.gmail.com", "SMTP_USER": "u@gmail.com", "SMTP_PASSWORD": "abcd efgh\u3000ijkl\nmnop\n"}
+    s = load_settings(cfg, env)
+    assert s.smtp.password == "abcdefghijklmnop" and s.imap.password == "abcdefghijklmnop"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -77,6 +78,18 @@ def _infer_imap_host(smtp_host: str) -> str | None:
     return None
 
 
+def _clean_password(raw: str | None) -> str | None:
+    """パスワードから、空白・改行（全角含む）をすべて取り除く。
+
+    Gmailのアプリパスワードは「abcd efgh ijkl mnop」と空白区切りで表示されるが、空白なしの16文字が正しい。
+    コピー時に混入した改行や空白があると、IMAPが「Failed to parse your command」で失敗する。
+    """
+    if not raw:
+        return None
+    cleaned = "".join(unicodedata.normalize("NFKC", raw).split())
+    return cleaned or None
+
+
 def _load_imap(env: Mapping[str, str], smtp: SmtpSettings | None) -> ImapSettings | None:
     """SMTPと同じアカウントで、返信を読む。SMTP未設定、またはホストが推測できなければ None。"""
     if smtp is None or not smtp.username or not smtp.password:
@@ -129,7 +142,7 @@ def _load_smtp(env: Mapping[str, str]) -> SmtpSettings | None:
         port=port,
         sender=sender,
         username=username,
-        password=env.get("SMTP_PASSWORD") or None,
+        password=_clean_password(env.get("SMTP_PASSWORD")),
         security=security,
     )
 
