@@ -243,7 +243,14 @@ def check_reply(
     decision: str | None = None
     conn = imaplib.IMAP4_SSL(imap.host, imap.port)
     try:
-        conn.login(imap.username, imap.password)
+        try:
+            conn.login(imap.username, imap.password)
+        except imaplib.IMAP4.error as exc:
+            raise RuntimeError(
+                "IMAPへのログインに失敗しました。SMTP_USER / SMTP_PASSWORD（Gmailはアプリパスワード）が正しいか、"
+                "Gmailの設定「すべての設定を表示 → 転送とPOP/IMAP」でIMAPが有効か確認してください"
+                f"（サーバーの応答: {exc}）"
+            ) from exc
         conn.select(mailbox)
         status, data = conn.search(None, "SUBJECT", token_in_subject(token))
         if status != "OK" or not data or not data[0]:
