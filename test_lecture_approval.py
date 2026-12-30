@@ -467,3 +467,25 @@ def test_relation_label_without_session():
 
     assert relation_label("MCP") == "講義との関連（MCP）"
     assert relation_label("") == "講義との関連"
+
+
+def test_curriculum_file_topics_and_keywords(tmp_path):
+    from pathlib import Path
+
+    from ai_news_digest.materials import topic_keywords
+
+    repo_materials = Path(__file__).resolve().parents[1] / "materials"
+    m, _ = sync_materials(repo_materials, KV(), persist=False)
+    assert "【第5回】基盤モデルとデータ／RAG" in m.topics
+    assert "【第6回】外部との接続：ツール・MCP・A2A／MCP Server" in m.topics
+    assert "【第13回】総括、最終課題フォローアップ／講座全体の地図" in m.topics
+    assert {t[:6].split("】")[0] for t in m.topics} == {f"【第{n}回" for n in range(1, 14)}
+    kws = topic_keywords(m.topics)
+    assert {"RAG", "QLoRA", "OWASP Top 10", "プロンプトインジェクション"} <= set(kws)
+    assert "失敗パターン" not in kws and "法規制" not in kws
+
+
+def test_label_shows_theme_and_keyword():
+    from ai_news_digest.models import relation_label
+
+    assert relation_label("【第5回】基盤モデルとデータ／RAG") == "第5回関連記事｜講義との関連（基盤モデルとデータ／RAG）"

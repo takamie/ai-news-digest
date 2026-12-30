@@ -134,6 +134,7 @@ def _first_lines_from_pdf(path: Path) -> list[str]:
 
 
 _SESSION_RE = re.compile(r"第\s*(\d+)\s*回")
+TOPIC_SEP = "／"   # トピック名の中で、テーマとキーワードを区切る記号
 
 
 def session_label(text: str) -> str | None:
@@ -142,13 +143,24 @@ def session_label(text: str) -> str | None:
     return f"第{int(m.group(1))}回" if m else None
 
 
-def _lines_from_text(path: Path, default_label: str | None) -> list[tuple[str | None, str]]:
-    """.md/.txt から (講義回, 行) を取り出す。「## 第2回」のような見出しで、以降の講義回が切り替わる。
+def _heading_theme(heading: str) -> str:
+    """「## 第3回 AI エージェント」→「AI エージェント」。"""
+    text = heading.lstrip("#").strip()
+    m = _SESSION_RE.search(_natural_key(text))
+    if not m:
+        return ""
+    # 位置は正規化後の文字列と元の文字列で同じ（全角数字は1文字のまま、漢数字も1文字）
+    return text[m.end():].strip(" 　:：-–—")
 
+
+def _lines_from_text(path: Path, default_label: str | None) -> list[tuple[str | None, str, str]]:
+    """.md/.txt から (講義回, テーマ, 行) を取り出す。
+
+    「## 第2回 基盤モデルの仕組み」のような見出しで、以降の行の講義回とテーマが切り替わる。
     それ以外の「#」見出しや「>」の引用行は、説明文として読み飛ばす。
     """
-    label = default_label
-    out: list[tuple[str | None, str]] = []
+    label, theme = default_label, ""
+    out: list[tuple[str | None, str, str]] = []
     for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
         stripped = ln.strip()
         if not stripped:
@@ -156,11 +168,11 @@ def _lines_from_text(path: Path, default_label: str | None) -> list[tuple[str | 
         if stripped.startswith("#"):
             found = session_label(stripped)
             if found:
-                label = found
+                label, theme = found, _heading_theme(stripped)
             continue
         if stripped.startswith((">", "<!--", "※")):
             continue
-        out.append((label, stripped))
+        out.append((label, theme, stripped))
     return out
 
 
@@ -170,32 +182,57 @@ def with_label(label: str | None, title: str) -> str:
 
 
 def extract_topics(files: list[Path]) -> list[str]:
-    """ファイル群から、重複のないトピック名のリスト（出現順）を作る。各トピックの先頭に講義回が付く。"""
+    """ファイル群から、重複のないトピック名のリスト（出現順）を作る。
+
+    各トピックは「【第N回】テーマ／キーワード」の形（テーマがなければ「【第N回】見出し」）。
+    """
     topics: list[str] = []
     seen: set[str] = set()
     for path in files:
         default_label = session_label(path.name)
         try:
             if path.suffix.lower() == ".pdf":
-                rows = [(default_label, ln) for ln in _first_lines_from_pdf(path)]
+                rows = [(default_label, "", ln) for ln in _first_lines_from_pdf(path)]
             else:
                 rows = _lines_from_text(path, default_label)
         except Exception as exc:  # noqa: BLE001 - 読めないファイルは飛ばして続行
             log.warning("講義資料を読めませんでした: %s (%s)", path.name, exc)
             continue
-        for label, line in rows:
+        for label, theme, line in rows:
             title = clean_title(line)
             if title is None:
                 continue
             # 「- 【第2回】xxx」のように書かれていれば、その講義回を使う
             m = re.match(r"^【(第\d+回)】\s*(.+)$", title)
             if m:
-                label, title = m.group(1), m.group(2)
-            key = _topic_key(f"{label or ''}{title}")
+                label, theme, title = m.group(1), "", m.group(2)
+            full = f"{theme}{TOPIC_SEP}{title}" if theme else title
+            key = _topic_key(f"{label or ''}{full}")
             if key and key not in seen:
                 seen.add(key)
-                topics.append(with_label(label, title))
+                topics.append(with_label(label, full))
     return topics[:MAX_TOPICS]
+
+
+_ASCII_LETTER = re.compile(r"[A-Za-z]")
+_KATAKANA_ONLY = re.compile(r"^[ァ-ヶー]+$")
+
+
+def topic_keywords(topics: list[str]) -> list[str]:
+    """トピックのキーワード部分（「／」より後ろ）から、ニュース検索用のキーワードを取り出す。
+
+    英字を含むもの（RAG、QLoRA、OWASP Top 10 など）と、長いカタカナ語（プロンプトインジェクション等）だけを使う。
+    一般的な日本語の語句は、無関係な記事まで拾うので使わない。
+    """
+    out: list[str] = []
+    for t in topics:
+        if TOPIC_SEP not in t:
+            continue
+        kw = t.split(TOPIC_SEP, 1)[1].strip()
+        if _ASCII_LETTER.search(kw) or (len(kw) >= 8 and _KATAKANA_ONLY.match(kw)):
+            if kw not in out:
+                out.append(kw)
+    return out
 
 
 def sync_materials(

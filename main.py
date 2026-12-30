@@ -27,7 +27,7 @@ from .config import DEFAULT_CONFIG_PATH, Settings, load_settings
 from .email_notifier import build_email, send_email
 from .filtering import apply_keyword_filter, compile_keywords, deduplicate, select_candidates
 from .gemini_summarizer import summarize_gemini
-from .materials import sync_materials
+from .materials import sync_materials, topic_keywords
 from .models import Digest
 from .recipients import parse_recipients
 from .slack_notifier import build_message, post_to_slack
@@ -86,7 +86,9 @@ def _make_digest(
     if len(failed) == len(settings.sources):
         raise RuntimeError("すべてのソースの取得に失敗しました")
 
-    articles = apply_keyword_filter(articles, compile_keywords(settings.keywords))
+    # 一般フィードの絞り込みには、講義のキーワード（RAG、MCP Server など）も加える
+    keywords = list(settings.keywords) + [k for k in topic_keywords(topics) if k not in settings.keywords]
+    articles = apply_keyword_filter(articles, compile_keywords(keywords))
     if ignore_seen:
         log.info("配信済みの除外をスキップします（--ignore-seen）")
     else:
