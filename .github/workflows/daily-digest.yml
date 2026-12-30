@@ -91,6 +91,8 @@ jobs:
           APPROVER_EMAIL: ${{ secrets.APPROVER_EMAIL }}
           # 返信を読むIMAPサーバー（省略可。Gmailなら自動で imap.gmail.com）
           IMAP_HOST: ${{ secrets.IMAP_HOST }}
+          # 返信の送信元認証を切る場合のみ 0 を登録（非推奨。通常は未登録でよい）
+          APPROVAL_REQUIRE_AUTH: ${{ secrets.APPROVAL_REQUIRE_AUTH }}
           # テスト配信（メール）用。使わない場合は未登録で構わない
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
