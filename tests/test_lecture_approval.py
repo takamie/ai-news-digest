@@ -259,6 +259,20 @@ def test_check_reply_requires_authentication(fake_imap):
     assert appr.check_reply(IMAP, "abcd1234", APPROVERS) is None
 
 
+def test_reply_without_auth_header_trusted_only_from_mailbox_owner(fake_imap):
+    def raw(frm):
+        m = email.message.EmailMessage()
+        m["From"], m["Subject"] = frm, "Re: x #abcd1234"
+        m.set_content("OK")
+        return m.as_bytes()
+
+    me = ImapSettings("imap.test", 993, "boss@example.com", "pw")
+    fake_imap.messages = [raw("boss@example.com")]            # 自分のアカウントから（外部を経由しない）
+    assert appr.check_reply(me, "abcd1234", APPROVERS) == appr.APPROVED
+    other = ImapSettings("imap.test", 993, "someone@else.com", "pw")
+    assert appr.check_reply(other, "abcd1234", APPROVERS) is None   # 別アカウントのメールボックスでは信頼しない
+
+
 def test_check_reply_latest_wins(fake_imap):
     fake_imap.messages = [
         _reply("boss@example.com", "Re: x #abcd1234", "OK"),
@@ -429,3 +443,71 @@ def test_cli_requires_imap_for_approval(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         main_mod.main(["--config", str(cfg)])
     assert "SMTP" in str(e.value)
+
+
+# ------------------------------------------------------------ 講義回の表示
+
+def test_session_labels_from_filename_and_headings(tmp_path):
+    from ai_news_digest.materials import session_label
+
+    assert session_label("第一回　講義資料.pdf") == "第1回"
+    assert session_label("第3回 講義資料.pdf") == "第3回"
+    assert session_label("notes.md") is None
+
+    d = tmp_path / "m"
+    d.mkdir()
+    (d / "第二回 メモ.md").write_text(
+        "- 基盤モデル\n\n## 第3回\n- サブエージェント\n- 【第1回】MCP\n", encoding="utf-8"
+    )
+    m, _ = sync_materials(d, KV(), persist=False)
+    assert m.topics == ["【第2回】基盤モデル", "【第3回】サブエージェント", "【第1回】MCP"]
+
+
+def test_topic_with_session_shown_in_email_and_slack():
+    from ai_news_digest.email_notifier import build_email
+    from ai_news_digest.slack_notifier import build_message
+
+    item = DigestItem(make_article("A", "https://e.com/1"), "題", "要約", "【第3回】サブエージェント", "関連")
+    digest = Digest("o", [item])
+    mail = build_email(digest, NOW, sender="a@b.c", recipients=["x@y.z"])
+    expect = "第3回関連記事｜講義との関連（サブエージェント）"
+    assert expect in mail.get_body(preferencelist=("plain",)).get_content()
+    assert expect in mail.get_body(preferencelist=("html",)).get_content()
+    assert expect in json.dumps(build_message(digest, NOW), ensure_ascii=False)
+
+
+def test_relation_label_without_session():
+    from ai_news_digest.models import relation_label
+
+    assert relation_label("MCP") == "講義との関連（MCP）"
+    assert relation_label("") == "講義との関連"
+
+
+def test_curriculum_file_topics_and_keywords(tmp_path):
+    from pathlib import Path
+
+    from ai_news_digest.materials import topic_keywords
+
+    repo_materials = Path(__file__).resolve().parents[1] / "materials"
+    m, _ = sync_materials(repo_materials, KV(), persist=False)
+    assert "【第5回】基盤モデルとデータ／RAG" in m.topics
+    assert "【第6回】外部との接続：ツール・MCP・A2A／MCP Server" in m.topics
+    assert "【第13回】総括、最終課題フォローアップ／講座全体の地図" in m.topics
+    assert {t[:6].split("】")[0] for t in m.topics} == {f"【第{n}回" for n in range(1, 14)}
+    kws = topic_keywords(m.topics)
+    assert {"RAG", "QLoRA", "OWASP Top 10", "プロンプトインジェクション"} <= set(kws)
+    assert "失敗パターン" not in kws and "法規制" not in kws
+
+
+def test_label_shows_theme_and_keyword():
+    from ai_news_digest.models import relation_label
+
+    assert relation_label("【第5回】基盤モデルとデータ／RAG") == "第5回関連記事｜講義との関連（基盤モデルとデータ／RAG）"
+
+
+def test_password_whitespace_is_removed(tmp_path):
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("sources:\n  - {name: S, url: 'https://e.com/f'}\nkeywords: [LLM]\n", encoding="utf-8")
+    env = {"SMTP_HOST": "smtp.gmail.com", "SMTP_USER": "u@gmail.com", "SMTP_PASSWORD": "abcd efgh\u3000ijkl\nmnop\n"}
+    s = load_settings(cfg, env)
+    assert s.smtp.password == "abcdefghijklmnop" and s.imap.password == "abcdefghijklmnop"
