@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 
 SUPPORTED_SUFFIXES = {".pdf", ".md", ".txt"}
 MAX_TOPICS = 200
+# トピックの抽出ルールを変えたら、この数字を上げる。ファイルが同じでも、前回の抽出結果を使い回さず、取り直す
+EXTRACTOR_VERSION = "3"
 MAX_TITLE_CHARS = 100
 
 # 見出しとして意味のないもの（NFKC正規化・小文字化した文字列に対して判定）
@@ -254,10 +256,13 @@ def sync_materials(
     prev_files = json.loads(prev_files_raw) if prev_files_raw else None
     prev_topics = json.loads(prev_topics_raw) if prev_topics_raw else None
 
-    if prev_files == files and prev_topics is not None:
+    rules_changed = store.get_kv("materials_extractor") != EXTRACTOR_VERSION
+    if prev_files == files and prev_topics is not None and not rules_changed:
         topics = prev_topics            # 変更なし: PDFを開き直さず、前回の結果を使う
     else:
         topics = extract_topics(paths)
+    if rules_changed and prev_topics is not None:
+        prev_topics = topics            # 抽出ルールの変更によるトピック名の違いは、「資料の更新」として扱わない
 
     if prev_files is None:
         change = MaterialsChange(first_time=True)
@@ -280,4 +285,5 @@ def sync_materials(
     if persist:
         store.set_kv("materials_files", json.dumps(files, ensure_ascii=False))
         store.set_kv("materials_topics", json.dumps(topics, ensure_ascii=False))
+        store.set_kv("materials_extractor", EXTRACTOR_VERSION)
     return Materials(topics=topics, fingerprint=fingerprint, files=files), change
