@@ -252,27 +252,31 @@ def check_reply(
                 f"（サーバーの応答: {exc}）"
             ) from exc
         conn.select(mailbox)
-        status, data = conn.search(None, "SUBJECT", token_in_subject(token))
-        if status != "OK" or not data or not data[0]:
-            return None
-        for num in data[0].split():
+        # 「#」はサーバーによって検索の語として扱われないことがあるため、合言葉の英数字だけで探す
+        status, data = conn.search(None, "SUBJECT", token)
+        found = data[0].split() if status == "OK" and data and data[0] else []
+        log.info("承認の合言葉 #%s を件名に含むメールを %d通 見つけました（%s）", token, len(found), mailbox)
+        for num in found:
             status, parts = conn.fetch(num, "(BODY.PEEK[])")
             if status != "OK" or not parts or not isinstance(parts[0], tuple):
                 continue
             msg = message_from_bytes(parts[0][1], policy=policy.default)
             subject = str(msg.get("Subject", "")).strip()
-            if subject.startswith(SUBJECT_PREFIX) or token_in_subject(token) not in subject:
-                continue  # 依頼メール自身、または合言葉が一致しない
+            if subject.startswith(SUBJECT_PREFIX) or token not in subject:
+                log.info("無視: 依頼メール自身、または合言葉が一致しない（件名: %s）", subject[:60])
+                continue
             from_addr = parseaddr(str(msg.get("From", "")))[1].lower()
             if from_addr not in allowed:
-                log.warning("承認者以外からの返信を無視しました: %s", from_addr)
+                log.warning("承認者以外からの返信を無視しました: %s（承認者: %s）", from_addr, ", ".join(sorted(allowed)))
                 continue
             if require_auth and not _authenticated(msg, from_addr):
                 log.warning("送信元の認証（DMARC/DKIM）を確認できない返信を無視しました: %s", from_addr)
                 continue
-            result = parse_decision(_body_text(msg))
+            body = _body_text(msg)
+            result = parse_decision(body)
             if result is None:
-                log.info("返信の1行目から「OK/NG」を読み取れませんでした（無視します）")
+                head = " / ".join(ln.strip() for ln in body.splitlines() if ln.strip())[:60]
+                log.info("返信の冒頭から「OK/NG」を読み取れませんでした（無視します）。読み取った冒頭: %s", head or "(本文なし)")
                 continue
             decision = result
             conn.store(num, "+FLAGS", "\\Seen")
