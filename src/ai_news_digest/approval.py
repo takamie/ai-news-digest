@@ -87,7 +87,7 @@ def build_approval_request(
         "",
         "  配信してよい場合 : 本文の1行目に「OK」と書いて返信",
         "  配信しない場合   : 本文の1行目に「NG」と書いて返信",
-        "  一部の記事だけ除く場合 : 1行目に「OK」、2行目に「除外: 2,5」のように、除きたい記事の番号を書いて返信",
+        "  一部の記事だけ除く場合 : 1行目に「OK」、2行目に「除外: 2,5」のように、除きたい記事の番号を書いて返信（「ブロック: 4」でも可）",
         "",
         f"  配信先   : {delivery_desc}",
         f"  回答期限 : {expires_at_local.strftime('%Y-%m-%d %H:%M')}（期限を過ぎると、本日分は配信されません）",
@@ -202,7 +202,7 @@ class Decision(str):
         return obj
 
 
-_EXCLUDE_RE = re.compile(r"(?:除外|除く|削除|外す|exclude|skip)\s*[:：=]?\s*((?:[0-9]+\s*[,、，・/]?\s*(?:と|および)?\s*)+)")
+_EXCLUDE_RE = re.compile(r"(?:除外|除いて|除く|削除|外して|外す|抜いて|ブロック|非表示|exclude|remove|block|hide|skip)\s*[:：=]?\s*((?:[0-9]+\s*[,、，・/]?\s*(?:と|および)?\s*)+)")
 
 
 def parse_exclusions(body: str) -> tuple[int, ...]:
