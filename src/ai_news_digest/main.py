@@ -25,7 +25,14 @@ from .approval import (
 from .collector import collect_all
 from .config import DEFAULT_CONFIG_PATH, Settings, load_settings
 from .email_notifier import build_email, send_email
-from .filtering import apply_keyword_filter, compile_keywords, deduplicate, select_candidates
+from .filtering import (
+    Blocklist,
+    apply_blocklist,
+    apply_keyword_filter,
+    compile_keywords,
+    deduplicate,
+    select_candidates,
+)
 from .gemini_summarizer import summarize_gemini
 from .materials import sync_materials, topic_keywords
 from .models import Digest
@@ -88,6 +95,13 @@ def _make_digest(
 
     # 一般フィードの絞り込みには、講義のキーワード（RAG、MCP Server など）も加える
     keywords = list(settings.keywords) + [k for k in topic_keywords(topics) if k not in settings.keywords]
+    articles, blocked = apply_blocklist(
+        articles, Blocklist(tuple(settings.block_keywords), tuple(settings.block_domains), tuple(settings.block_sources))
+    )
+    for a, reason in blocked:
+        log.info("ブロック（%s）: %s", reason, a.title[:60])
+    if blocked:
+        log.info("ブロックリストにより %d件を除外しました", len(blocked))
     articles = apply_keyword_filter(articles, compile_keywords(keywords))
     if ignore_seen:
         log.info("配信済みの除外をスキップします（--ignore-seen）")
@@ -221,8 +235,21 @@ def _run_approval(
                     log.exception("承認メールの確認に失敗しました（次回の実行で再試行します）")
                     return 1
                 if decision == APPROVED:
+                    digest = pending.digest
+                    excluded = sorted(getattr(decision, "excluded", ()) or ())
+                    if excluded:
+                        removed = [it.article for n, it in enumerate(digest.items, start=1) if n in excluded]
+                        kept = [it for n, it in enumerate(digest.items, start=1) if n not in excluded]
+                        log.info("運営の指示により、記事 %s を配信から除外します（%d件）",
+                                 ", ".join(str(n) for n in excluded), len(removed))
+                        store.mark_sent(removed, now)      # 除外した記事は、翌日以降も出さない
+                        digest = Digest(overview=digest.overview, items=kept)
+                        if not kept:
+                            log.info("配信する記事が残らないため、本日分は配信しません")
+                            clear_pending(store)
+                            return 0
                     log.info("承認されました。配信します")
-                    rc = _deliver(settings, store, pending.digest, now, recipients=None, dry_run=False)
+                    rc = _deliver(settings, store, digest, now, recipients=None, dry_run=False)
                     if rc == 0:
                         clear_pending(store)
                         store.set_kv("last_delivered_date", today)
@@ -267,6 +294,8 @@ def _run_approval(
         digest, now_local, sender=settings.smtp.sender, approvers=settings.approvers, token=token,
         expires_at_local=expires.astimezone(ZoneInfo(settings.timezone)),
         delivery_desc=_delivery_desc(settings), note=note,
+        info=(f"講義トピック {len(topics)}件（先頭: {topics[0]} / 末尾: {topics[-1]}）"
+              if topics else "講義トピック: なし（materials フォルダが見つからないか、空です）"),
     )
     if dry_run:
         body = request.get_body(preferencelist=("plain",)).get_content()

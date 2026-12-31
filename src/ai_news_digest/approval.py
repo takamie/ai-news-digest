@@ -75,6 +75,7 @@ def build_approval_request(
     expires_at_local: datetime,
     delivery_desc: str,
     note: str = "",
+    info: str = "",
 ) -> EmailMessage:
     """運営に送る確認依頼メール。配信内容のプレビューを含む。"""
     preview = build_email(digest, now_local, sender=sender, recipients=approvers)
@@ -86,6 +87,7 @@ def build_approval_request(
         "",
         "  配信してよい場合 : 本文の1行目に「OK」と書いて返信",
         "  配信しない場合   : 本文の1行目に「NG」と書いて返信",
+        "  一部の記事だけ除く場合 : 1行目に「OK」、2行目に「除外: 2,5」のように、除きたい記事の番号を書いて返信",
         "",
         f"  配信先   : {delivery_desc}",
         f"  回答期限 : {expires_at_local.strftime('%Y-%m-%d %H:%M')}（期限を過ぎると、本日分は配信されません）",
@@ -93,6 +95,8 @@ def build_approval_request(
     ]
     if note:
         guide += ["", "【お知らせ】", note]
+    if info:
+        guide += ["", f"（動作確認用）{info}"]
     guide += ["", "━━━━━━━━ 配信予定の内容 ━━━━━━━━", "", plain_preview]
 
     msg = EmailMessage()
@@ -185,6 +189,39 @@ def parse_decision(body: str) -> str | None:
             if _starts_with_word(norm, words):
                 return decision
     return None
+
+
+class Decision(str):
+    """承認の結果。文字列（approved / rejected）として扱え、除外する記事の番号も持てる。"""
+
+    excluded: tuple[int, ...] = ()
+
+    def __new__(cls, value: str, excluded: tuple[int, ...] = ()):
+        obj = super().__new__(cls, value)
+        obj.excluded = excluded
+        return obj
+
+
+_EXCLUDE_RE = re.compile(r"(?:除外|除く|削除|外す|exclude|skip)\s*[:：=]?\s*((?:[0-9]+\s*[,、，・/]?\s*(?:と|および)?\s*)+)")
+
+
+def parse_exclusions(body: str) -> tuple[int, ...]:
+    """返信の冒頭にある「除外: 2,5」のような指示から、除く記事の番号を読み取る（1始まり）。"""
+    nums: set[int] = set()
+    checked = 0
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith(">") or _QUOTE_START.match(line):
+            break
+        checked += 1
+        if checked > 6:
+            break
+        norm = unicodedata.normalize("NFKC", line).lower()
+        for m in _EXCLUDE_RE.finditer(norm):
+            nums.update(int(n) for n in re.findall(r"[0-9]+", m.group(1)) if 0 < int(n) < 100)
+    return tuple(sorted(nums))
 
 
 def _starts_with_word(text: str, words: set[str]) -> bool:
@@ -287,7 +324,7 @@ def check_reply(
                 head = " / ".join(ln.strip() for ln in body.splitlines() if ln.strip())[:60]
                 log.info("返信の冒頭から「OK/NG」を読み取れませんでした（無視します）。読み取った冒頭: %s", head or "(本文なし)")
                 continue
-            decision = result
+            decision = Decision(result, parse_exclusions(body) if result == APPROVED else ())
             conn.store(num, "+FLAGS", "\\Seen")
     finally:
         try:

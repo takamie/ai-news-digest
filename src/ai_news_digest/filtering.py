@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Iterable, Sequence
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -87,3 +89,50 @@ def apply_keyword_filter(
 def select_candidates(articles: Iterable[Article], limit: int) -> list[Article]:
     """新しい順に並べ、LLMに渡す候補を limit 件に絞る。"""
     return sorted(articles, key=lambda a: a.published, reverse=True)[:limit]
+
+
+@dataclass(frozen=True)
+class Blocklist:
+    """配信しない記事の条件。キーワード（題名・概要）、ドメイン、情報源の名前。"""
+
+    keywords: tuple[str, ...] = ()
+    domains: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.keywords or self.domains or self.sources)
+
+
+def block_reason(article: Article, blocklist: Blocklist, pattern: re.Pattern[str] | None = None) -> str | None:
+    """ブロック対象ならその理由（短い文字列）、対象でなければ None。"""
+    if blocklist.sources and article.source in blocklist.sources:
+        return f"情報源: {article.source}"
+    host = (urlsplit(article.url).hostname or "").lower().removeprefix("www.")
+    for d in blocklist.domains:
+        d = d.lower().removeprefix("www.")
+        if host == d or host.endswith("." + d):
+            return f"ドメイン: {d}"
+    if pattern is None:
+        pattern = compile_keywords(blocklist.keywords)
+    if pattern is not None:
+        text = unicodedata.normalize("NFKC", f"{article.title}\n{article.summary}")
+        m = pattern.search(text)
+        if m:
+            return f"キーワード: {m.group(0)}"
+    return None
+
+
+def apply_blocklist(
+    articles: Iterable[Article], blocklist: Blocklist
+) -> tuple[list[Article], list[tuple[Article, str]]]:
+    """(残す記事, [(除いた記事, 理由)]) を返す。"""
+    pattern = compile_keywords(blocklist.keywords)
+    kept: list[Article] = []
+    blocked: list[tuple[Article, str]] = []
+    for a in articles:
+        reason = block_reason(a, blocklist, pattern) if blocklist else None
+        if reason:
+            blocked.append((a, reason))
+        else:
+            kept.append(a)
+    return kept, blocked

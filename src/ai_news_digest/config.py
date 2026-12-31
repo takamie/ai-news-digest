@@ -67,6 +67,10 @@ class Settings:
     approval_timeout_hours: int = 6
     approval_require_auth: bool = True
     imap: ImapSettings | None = None
+    # 配信しない記事（config.yaml の blocklist）
+    block_keywords: list[str] = field(default_factory=list)
+    block_domains: list[str] = field(default_factory=list)
+    block_sources: list[str] = field(default_factory=list)
 
 
 def _infer_imap_host(smtp_host: str) -> str | None:
@@ -76,6 +80,10 @@ def _infer_imap_host(smtp_host: str) -> str | None:
     if host.startswith("smtp."):
         return "imap." + host[len("smtp."):]
     return None
+
+
+def _str_list(value: object) -> list[str]:
+    return [str(v).strip() for v in (value or []) if str(v).strip()]  # type: ignore[union-attr]
 
 
 def _clean_password(raw: str | None) -> str | None:
@@ -195,6 +203,9 @@ def load_settings(
         raise ValueError("config: approval_timeout_hours は 1〜48 で指定してください")
 
     smtp = _load_smtp(env)
+    block = data.get("blocklist") or {}
+    if not isinstance(block, dict):
+        raise ValueError("config.yaml の blocklist は、keywords / domains / sources を持つ形で書いてください")
     return Settings(
         sources=sources,
         keywords=[str(k) for k in data.get("keywords") or []],
@@ -219,4 +230,7 @@ def load_settings(
         approval_require_auth=(env.get("APPROVAL_REQUIRE_AUTH") or "1").strip().lower()
         not in ("0", "false", "no", "off"),
         imap=_load_imap(env, smtp),
+        block_keywords=_str_list(block.get("keywords")),
+        block_domains=_str_list(block.get("domains")),
+        block_sources=_str_list(block.get("sources")),
     )
