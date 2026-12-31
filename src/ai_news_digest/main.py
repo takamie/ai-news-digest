@@ -37,6 +37,7 @@ from .gemini_summarizer import summarize_gemini
 from .materials import sync_materials, topic_keywords
 from .models import Digest
 from .recipients import parse_recipients
+from .redact import mask_emails, setup_logging
 from .slack_notifier import build_message, post_to_slack
 from .storage import SeenStore
 from .summarizer import fallback_digest, summarize
@@ -162,7 +163,7 @@ def _deliver(
         )
         if dry_run:
             body = msg.get_body(preferencelist=("plain",)).get_content()
-            print(f"Subject: {msg['Subject']}\nTo: {msg['To']}\n\n{body}")
+            print(mask_emails(f"Subject: {msg['Subject']}\nTo: {msg['To']}\n\n{body}"))
             log.info("dry-run: 送信せず、配信済みとしても記録しません")
             return 0
         send_email(settings.smtp, msg)
@@ -299,7 +300,7 @@ def _run_approval(
     )
     if dry_run:
         body = request.get_body(preferencelist=("plain",)).get_content()
-        print(f"Subject: {request['Subject']}\nTo: {request['To']}\n\n{body}")
+        print(mask_emails(f"Subject: {request['Subject']}\nTo: {request['To']}\n\n{body}"))
         log.info("dry-run: 確認依頼を送信せず、保留にも保存しません")
         return 0
 
@@ -413,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     load_dotenv()  # ローカル開発用: .env があれば読み込む（本番は環境変数/Secrets）
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    setup_logging()
 
     try:
         recipients = parse_recipients(args.to)
