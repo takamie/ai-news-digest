@@ -511,3 +511,117 @@ def test_password_whitespace_is_removed(tmp_path):
     env = {"SMTP_HOST": "smtp.gmail.com", "SMTP_USER": "u@gmail.com", "SMTP_PASSWORD": "abcd efgh\u3000ijkl\nmnop\n"}
     s = load_settings(cfg, env)
     assert s.smtp.password == "abcdefghijklmnop" and s.imap.password == "abcdefghijklmnop"
+
+
+def test_cached_topics_are_rebuilt_when_extractor_changes(tmp_path):
+    d = tmp_path / "m"
+    d.mkdir()
+    (d / "x.md").write_text("## 第12回 セキュリティ\n- 法規制\n", encoding="utf-8")
+    kv = KV()
+    sync_materials(d, kv)
+    # 古い抽出ルールで作られた結果（講義回なし）が、同じファイルのまま残っている状態
+    kv["materials_topics"] = json.dumps(["法規制"], ensure_ascii=False)
+    kv["materials_extractor"] = "1"
+    m, change = sync_materials(d, kv)
+    assert m.topics == ["【第12回】セキュリティ／法規制"]
+    assert not change.changed                      # ルール変更は「資料の更新」として通知しない
+    assert kv["materials_extractor"] != "1"
+
+
+# ------------------------------------------------------------ ブロックリスト・除外
+
+def test_blocklist_by_keyword_domain_and_source():
+    from ai_news_digest.filtering import Blocklist, apply_blocklist
+
+    arts = [
+        make_article("通常のAIニュース", "https://news.example.com/a"),
+        make_article("【PR】新サービス", "https://news.example.com/b"),
+        make_article("Casual", "https://bad.example.org/c"),
+        make_article("Sponsored content about AI", "https://news.example.com/d"),
+        make_article("オンラインカジノ規制", "https://news.example.com/e"),
+    ]
+    bl = Blocklist(keywords=("【PR】", "Sponsored content", "オンラインカジノ"), domains=("example.org",))
+    kept, blocked = apply_blocklist(arts, bl)
+    assert [a.title for a in kept] == ["通常のAIニュース"]
+    reasons = {a.title: r for a, r in blocked}
+    assert reasons["Casual"].startswith("ドメイン") and reasons["【PR】新サービス"].startswith("キーワード")
+    # 空のブロックリストは何も除かない
+    assert apply_blocklist(arts, Blocklist())[0] == arts
+
+
+def test_blocklist_from_config_and_default_file(tmp_path):
+    from pathlib import Path
+
+    repo_cfg = Path(__file__).resolve().parents[1] / "config" / "config.yaml"
+    s = load_settings(repo_cfg, {})
+    assert "【PR】" in s.block_keywords and s.block_domains == []
+    bad = tmp_path / "c.yaml"
+    bad.write_text("sources:\n  - {name: S, url: 'https://e.com/f'}\nblocklist: [x]\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_settings(bad, {})
+
+
+def test_blocked_articles_never_reach_summarizer(tmp_path, env, monkeypatch):
+    s = replace(approval_settings(tmp_path), block_keywords=["ブロック対象"])
+    arts = sample_articles()
+    arts[0] = make_article("ブロック対象の記事 LLM", "https://e.com/blocked")
+    monkeypatch.setattr(main_mod, "collect_all", lambda *a, **k: (arts, []))
+    seen = {}
+
+    def spy(cands, max_items, model, topics=None):
+        seen["titles"] = [c.title for c in cands]
+        return Digest("o", [DigestItem(cands[0], "題", "要約")])
+
+    monkeypatch.setattr(main_mod, "summarize", spy)
+    main_mod.run(s, now=NOW, mode="direct")
+    assert seen["titles"] and all("ブロック対象" not in t for t in seen["titles"])
+
+
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ("OK\n除外: 2,5", (2, 5)),
+        ("OK 除外 3", (3,)),
+        ("ＯＫ\n除外：１、４", (1, 4)),
+        ("OK\n2と3を除く", ()),             # 形式外は読まない（番号の誤認を避ける）
+        ("OK\n> 除外: 1", ()),              # 引用は読まない
+        ("OK", ()),
+    ],
+)
+def test_parse_exclusions(body, expected):
+    assert appr.parse_exclusions(body) == expected
+
+
+def test_check_reply_returns_exclusions(fake_imap):
+    fake_imap.messages = [_reply("boss@example.com", "Re: x #abcd1234", "OK\n除外: 2")]
+    d = appr.check_reply(IMAP, "abcd1234", APPROVERS)
+    assert d == appr.APPROVED and d.excluded == (2,)
+
+
+def test_approver_exclusion_removes_items_and_marks_them_seen(tmp_path, env, monkeypatch):
+    s = approval_settings(tmp_path)
+
+    picked = {}
+
+    def three(cands, max_items, model, topics=None):
+        picked["cands"] = list(cands[:3])
+        return Digest("o", [DigestItem(c, f"題{i}", "要約") for i, c in enumerate(cands[:3], start=1)])
+
+    monkeypatch.setattr(main_mod, "summarize", three)
+    s = replace(s, max_items=3)
+    main_mod.run(s, now=NOW, scheduled=True)
+    env["decision"] = appr.Decision(appr.APPROVED, (2,))
+    assert main_mod.run(s, now=LATE, scheduled=True) == 0
+    body = plain(env["mails"][1])
+    assert "題1" in body and "題3" in body and "題2" not in body
+    with SeenStore(s.state_path) as store:                        # 除外した記事は翌日以降も出ない
+        second = picked["cands"][1]                               # 除外した2番目は「配信済み」扱いになる
+        assert store.filter_unseen([second]) == []
+
+
+def test_all_items_excluded_means_no_delivery(tmp_path, env):
+    s = approval_settings(tmp_path)
+    main_mod.run(s, now=NOW, scheduled=True)                     # 1件の下書き
+    env["decision"] = appr.Decision(appr.APPROVED, (1,))
+    assert main_mod.run(s, now=LATE, scheduled=True) == 0
+    assert len(env["mails"]) == 1
